@@ -1,0 +1,425 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>支払総額調整ツール</title>
+
+<!-- PWA: manifest をインライン Blob で注入 -->
+<script>
+(function(){
+  // SVG アイコン（192x192 & 512x512 を canvas で描画してDataURL化）
+  function makeIcon(size) {
+    var c = document.createElement('canvas');
+    c.width = c.height = size;
+    var ctx = c.getContext('2d');
+    // 背景
+    ctx.fillStyle = '#1a5fa8';
+    ctx.beginPath();
+    ctx.roundRect(0, 0, size, size, size * 0.18);
+    ctx.fill();
+    // ¥ マーク
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold ' + Math.round(size * 0.52) + 'px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('¥', size / 2, size * 0.46);
+    // 下線2本
+    var lw = size * 0.44;
+    var lx = (size - lw) / 2;
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(lx, size * 0.72, lw, size * 0.055);
+    ctx.fillRect(lx, size * 0.84, lw, size * 0.055);
+    return c.toDataURL('image/png');
+  }
+
+  var icon192 = makeIcon(192);
+  var icon512 = makeIcon(512);
+
+  var manifest = {
+    name: '支払総額調整ツール',
+    short_name: '総額調整',
+    description: '税込支払総額から商品・保証料を逆算するツール',
+    start_url: './',
+    display: 'standalone',
+    background_color: '#f0f2f5',
+    theme_color: '#1a5fa8',
+    orientation: 'portrait',
+    icons: [
+      { src: icon192, sizes: '192x192', type: 'image/png', purpose: 'any maskable' },
+      { src: icon512, sizes: '512x512', type: 'image/png', purpose: 'any maskable' }
+    ]
+  };
+
+  var blob = new Blob([JSON.stringify(manifest)], { type: 'application/json' });
+  var url  = URL.createObjectURL(blob);
+  var link = document.createElement('link');
+  link.rel  = 'manifest';
+  link.href = url;
+  document.head.appendChild(link);
+
+  // apple-touch-icon
+  var appleLink = document.createElement('link');
+  appleLink.rel  = 'apple-touch-icon';
+  appleLink.href = icon192;
+  document.head.appendChild(appleLink);
+
+  // theme-color meta
+  var meta = document.createElement('meta');
+  meta.name    = 'theme-color';
+  meta.content = '#1a5fa8';
+  document.head.appendChild(meta);
+
+  // apple-mobile-web-app 系 meta
+  [
+    ['apple-mobile-web-app-capable',       'yes'],
+    ['apple-mobile-web-app-status-bar-style','black-translucent'],
+    ['apple-mobile-web-app-title',          '総額調整']
+  ].forEach(function(pair){
+    var m = document.createElement('meta');
+    m.name = pair[0]; m.content = pair[1];
+    document.head.appendChild(m);
+  });
+})();
+</script>
+
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { font-family: sans-serif; max-width: 640px; margin: auto; padding: 10px; background: #f0f2f5; }
+h1 { font-size: 1.2rem; text-align: center; color: #333; padding: 10px 0 4px; }
+.ver { text-align: center; font-size: 0.72rem; color: #aaa; margin-bottom: 10px; }
+
+.goal-box { background: #fff; padding: 14px; border-radius: 8px; margin-bottom: 10px; border: 2px solid #4a90d9; }
+.goal-label { font-size: 0.82rem; color: #555; margin-bottom: 4px; }
+.goal-display { font-size: 2.4rem; font-weight: bold; color: #1a5fa8; text-align: right; min-height: 3rem; }
+.goal-display small { font-size: 1rem; color: #555; }
+#goalInput { width: 100%; padding: 9px; font-size: 1.3rem; border: 1px solid #aac; border-radius: 6px; text-align: right; margin-top: 6px; color: #1a5fa8; font-weight: bold; background: #fff; }
+
+.table-wrap { border-radius: 8px; overflow: hidden; margin-bottom: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
+table { width: 100%; border-collapse: collapse; background: #fff; }
+th { background: #4a90d9; color: #fff; padding: 7px 3px; font-size: 0.78rem; }
+td { border: 1px solid #dde; padding: 5px 3px; text-align: center; vertical-align: middle; }
+.price-input { width: 100%; padding: 7px 4px; border: 1px solid #ccc; border-radius: 4px; font-size: 0.9rem; text-align: right; background: #fff; }
+.rate-select { font-size: 0.82rem; padding: 4px 1px; border: 1px solid #ccc; border-radius: 4px; width: 56px; background: #fff; }
+.rate-cell { opacity: 0.3; }
+.rate-cell.on { opacity: 1; }
+
+#addBtn {
+    display: block; width: 100%; padding: 14px;
+    font-size: 1.1rem; font-weight: bold;
+    background: #1a5fa8; color: #fff;
+    border: none; border-radius: 8px;
+    margin-bottom: 10px; cursor: pointer;
+    letter-spacing: 0.05em;
+}
+.del-btn { color: #c00; background: #fff; border: 1px solid #fcc; border-radius: 4px; font-size: 0.9rem; padding: 3px 7px; cursor: pointer; }
+
+.result { background: #fff; padding: 14px; border-radius: 8px; border: 1px solid #ddd; margin-top: 4px; }
+.result-row { display: flex; justify-content: space-between; padding: 5px 0; border-bottom: 1px solid #f0f0f0; font-size: 0.92rem; color: #444; }
+.result-val { font-weight: bold; }
+.total-row { border-top: 2px solid #eee; padding-top: 8px; margin-top: 4px; }
+.total-label { font-weight: bold; }
+.total-val { font-size: 1.9rem; font-weight: bold; color: #d9534f; }
+.total-val small { font-size: 0.9rem; color: #888; }
+.guide { margin-top: 10px; text-align: center; font-size: 1rem; font-weight: bold; padding: 8px; border-radius: 6px; display: none; }
+.guide.over { background: #fde; color: #c00; }
+.guide.under { background: #e8f4ff; color: #1a5fa8; }
+.guide.just { background: #e6f9ee; color: #1a7a3a; }
+
+.suggest-panel { background: #fff; border: 1.5px solid #4a90d9; border-radius: 8px; padding: 12px 14px; margin-bottom: 10px; display: none; }
+.suggest-panel.on { display: block; }
+.suggest-panel h3 { font-size: 0.88rem; color: #1a5fa8; margin-bottom: 8px; }
+.sp-row { display: flex; justify-content: space-between; align-items: center; padding: 6px 0; border-bottom: 1px solid #eef; font-size: 0.88rem; }
+.sp-row:last-child { border-bottom: none; }
+.sp-label { flex: 1; color: #444; }
+.sp-amount { font-weight: bold; color: #1a5fa8; margin-right: 8px; }
+.sp-btn { font-size: 0.75rem; padding: 4px 10px; background: #1a5fa8; color: #fff; border: none; border-radius: 4px; cursor: pointer; }
+.sp-note { font-size: 0.72rem; color: #888; margin-top: 6px; }
+
+/* PWA インストールバナー */
+#installBanner {
+  display: none;
+  position: fixed; bottom: 0; left: 0; right: 0;
+  background: #1a5fa8; color: #fff;
+  padding: 12px 16px;
+  flex-direction: row; align-items: center; justify-content: space-between;
+  font-size: 0.88rem; z-index: 999;
+  box-shadow: 0 -2px 8px rgba(0,0,0,0.2);
+}
+#installBanner.show { display: flex; }
+#installBanner .ib-text { flex: 1; }
+#installBanner .ib-text strong { display: block; font-size: 0.95rem; }
+#installBanner .ib-text span { font-size: 0.78rem; opacity: 0.85; }
+#installBtn { background: #fff; color: #1a5fa8; border: none; border-radius: 6px; padding: 8px 14px; font-size: 0.88rem; font-weight: bold; cursor: pointer; margin-left: 10px; white-space: nowrap; }
+#installDismiss { background: transparent; color: #fff; border: 1px solid rgba(255,255,255,0.5); border-radius: 6px; padding: 8px 10px; font-size: 0.82rem; cursor: pointer; margin-left: 6px; white-space: nowrap; }
+
+/* iOS 向けインストール案内モーダル */
+#iosGuide {
+  display: none; position: fixed; inset: 0;
+  background: rgba(0,0,0,0.5); z-index: 1000; align-items: flex-end; justify-content: center;
+}
+#iosGuide.show { display: flex; }
+#iosGuideBox {
+  background: #fff; border-radius: 16px 16px 0 0; padding: 20px 20px 32px;
+  width: 100%; max-width: 480px; font-size: 0.9rem; color: #333;
+}
+#iosGuideBox h2 { font-size: 1rem; margin-bottom: 12px; color: #1a5fa8; }
+#iosGuideBox ol { padding-left: 18px; line-height: 2; }
+#iosGuideBox .close-guide { margin-top: 16px; display: block; width: 100%; padding: 12px; background: #1a5fa8; color: #fff; border: none; border-radius: 8px; font-size: 1rem; cursor: pointer; }
+</style>
+</head>
+<body>
+
+<h1>支払総額調整ツール</h1>
+<div class="ver">v1.4-PWA | 2026-06-11</div>
+
+<div class="goal-box">
+    <div class="goal-label">支払総額（税込）</div>
+    <div class="goal-display" id="goalDisplay">0 <small>円</small></div>
+    <input id="goalInput" type="number" min="0" step="1" placeholder="金額を入力">
+</div>
+
+<div class="suggest-panel" id="suggestPanel">
+    <h3>📊 保証対象行の金額候補（支払総額内に収まる税別価格）</h3>
+    <div id="suggestList"></div>
+    <div class="sp-note">※ 他の行の金額・保証設定を考慮した残枠から逆算しています</div>
+</div>
+
+<div class="table-wrap">
+    <table>
+        <thead>
+            <tr>
+                <th style="width:26px">No</th>
+                <th>商品金額（税別）</th>
+                <th style="width:42px">保証</th>
+                <th style="width:60px">保証率</th>
+                <th style="width:50px">削除</th>
+            </tr>
+        </thead>
+        <tbody id="tbody"></tbody>
+    </table>
+</div>
+
+<button id="addBtn" type="button">＋ 商品を追加</button>
+
+<div class="result">
+    <div class="result-row"><span>商品合計（税別）</span><span class="result-val"><span id="rSum">0</span> 円</span></div>
+    <div class="result-row"><span>保証料合計（税別）</span><span class="result-val"><span id="rWfee">0</span> 円</span></div>
+    <div class="total-row result-row"><span class="total-label">税込総支払額</span><span class="total-val"><span id="rTotal">0</span><small>円</small></span></div>
+    <div class="guide" id="guide"></div>
+</div>
+
+<!-- Android / Desktop インストールバナー -->
+<div id="installBanner">
+  <div class="ib-text">
+    <strong>ホーム画面に追加</strong>
+    <span>アプリとして使えます</span>
+  </div>
+  <button id="installBtn">追加する</button>
+  <button id="installDismiss">後で</button>
+</div>
+
+<!-- iOS インストール案内モーダル -->
+<div id="iosGuide">
+  <div id="iosGuideBox">
+    <h2>📲 ホーム画面に追加する方法（iOS）</h2>
+    <ol>
+      <li>Safari 下部の <strong>共有ボタン（□↑）</strong> をタップ</li>
+      <li>「<strong>ホーム画面に追加</strong>」を選択</li>
+      <li>右上の「<strong>追加</strong>」をタップ</li>
+    </ol>
+    <button class="close-guide" id="closeIosGuide">閉じる</button>
+  </div>
+</div>
+
+<script>
+var rowId = 0;
+
+function fmt(n) { return Math.floor(n).toLocaleString("ja-JP"); }
+function num(s) { return Number(String(s).replace(/[^\d]/g, "")) || 0; }
+
+function addRow() {
+    rowId++;
+    var id = rowId;
+    var tbody = document.getElementById("tbody");
+    var tr = document.createElement("tr");
+    tr.id = "row-" + id;
+    tr.innerHTML =
+        '<td style="color:#888;font-size:0.82rem;" id="no-'+id+'">'+tbody.rows.length+'</td>' +
+        '<td><input id="p-'+id+'" type="number" min="0" step="1" class="price-input" placeholder="0"></td>' +
+        '<td><input id="w-'+id+'" type="checkbox" style="transform:scale(1.5)"></td>' +
+        '<td class="rate-cell" id="rc-'+id+'"><select id="r-'+id+'" class="rate-select"><option value="0.05">5%</option><option value="0.10">10%</option></select></td>' +
+        '<td><button type="button" class="del-btn" id="d-'+id+'">削除</button></td>';
+    tbody.appendChild(tr);
+
+    document.getElementById("d-"+id).onclick = function() {
+        var row = document.getElementById("row-"+id);
+        row.parentNode.removeChild(row);
+        renumber();
+        doCalc();
+    };
+    document.getElementById("w-"+id).onchange = function() {
+        var rc = document.getElementById("rc-"+id);
+        if (this.checked) rc.classList.add("on"); else rc.classList.remove("on");
+        doCalc();
+    };
+    document.getElementById("r-"+id).onchange = doCalc;
+    document.getElementById("p-"+id).oninput = doCalc;
+
+    renumber();
+    doCalc();
+}
+
+function renumber() {
+    var rows = document.getElementById("tbody").rows;
+    for (var i = 0; i < rows.length; i++) {
+        var cells = rows[i].cells;
+        if (cells.length > 0) cells[0].innerText = i + 1;
+    }
+}
+
+function getRows() {
+    var result = [];
+    var rows = document.getElementById("tbody").rows;
+    for (var i = 0; i < rows.length; i++) {
+        var row = rows[i];
+        var pid = row.id.replace("row-","");
+        var pEl = document.getElementById("p-"+pid);
+        var wEl = document.getElementById("w-"+pid);
+        var rEl = document.getElementById("r-"+pid);
+        if (!pEl) continue;
+        result.push({ el: row, pid: pid, price: num(pEl.value), war: wEl ? wEl.checked : false, rate: rEl ? parseFloat(rEl.value) : 0.05 });
+    }
+    return result;
+}
+
+function doCalc() {
+    var goal = num(document.getElementById("goalInput").value);
+    var gVal = goal > 0 ? fmt(goal) : "0";
+    document.getElementById("goalDisplay").innerHTML = gVal + ' <small>\u5186</small>';
+
+    var rows = getRows();
+    var sum = 0, wfee = 0;
+    for (var i = 0; i < rows.length; i++) {
+        var p = rows[i].price;
+        if (p <= 0) continue;
+        sum += p;
+        if (rows[i].war) wfee += Math.floor(p * rows[i].rate);
+    }
+    var total = Math.floor((sum + wfee) * 1.1);
+    var diff = goal - total;
+
+    document.getElementById("rSum").innerText = fmt(sum);
+    document.getElementById("rWfee").innerText = fmt(wfee);
+    document.getElementById("rTotal").innerText = fmt(total);
+
+    var guide = document.getElementById("guide");
+    if (goal > 0) {
+        guide.style.display = "block";
+        if (diff > 0) { guide.className = "guide under"; guide.innerText = "あと " + fmt(diff) + " 円で支払総額に到達"; }
+        else if (diff < 0) { guide.className = "guide over"; guide.innerText = fmt(Math.abs(diff)) + " 円オーバー"; }
+        else { guide.className = "guide just"; guide.innerText = "🎯 支払総額にぴったり！"; }
+    } else {
+        guide.style.display = "none";
+    }
+
+    updateSuggest(goal, rows);
+}
+
+function updateSuggest(goal, rows) {
+    var panel = document.getElementById("suggestPanel");
+    var list = document.getElementById("suggestList");
+    var warRows = rows.filter(function(r){ return r.war; });
+    if (warRows.length === 0 || goal <= 0) { panel.classList.remove("on"); return; }
+    panel.classList.add("on");
+    list.innerHTML = "";
+
+    for (var w = 0; w < warRows.length; w++) {
+        (function(wr) {
+            var otherSum = 0, otherWfee = 0;
+            for (var i = 0; i < rows.length; i++) {
+                if (rows[i].pid === wr.pid) continue;
+                var p = rows[i].price;
+                if (p <= 0) continue;
+                otherSum += p;
+                if (rows[i].war) otherWfee += Math.floor(p * rows[i].rate);
+            }
+            var otherTotal = Math.floor((otherSum + otherWfee) * 1.1);
+            var remaining = goal - otherTotal;
+            var rowIdx = rows.indexOf(wr) + 1;
+            var rateLabel = wr.rate === 0.05 ? "5%" : "10%";
+            var div = document.createElement("div");
+            div.className = "sp-row";
+
+            if (remaining <= 0) {
+                div.innerHTML = '<span class="sp-label">No.'+rowIdx+'（保証'+rateLabel+'）</span><span style="color:#c00">他行でオーバー</span>';
+            } else {
+                var lo = 0, hi = remaining;
+                while (lo < hi) {
+                    var mid = Math.floor((lo + hi + 1) / 2);
+                    if (Math.floor((mid + Math.floor(mid * wr.rate)) * 1.1) <= remaining) lo = mid; else hi = mid - 1;
+                }
+                var sp = lo;
+                div.innerHTML = '<span class="sp-label">No.'+rowIdx+'（保証'+rateLabel+'）</span>' +
+                    '<span class="sp-amount">'+fmt(sp)+' 円</span>' +
+                    '<button type="button" class="sp-btn" id="spb-'+wr.pid+'">この行に反映</button>';
+                setTimeout((function(pid, price){
+                    return function(){
+                        var btn = document.getElementById("spb-"+pid);
+                        if (btn) btn.onclick = function(){
+                            var inp = document.getElementById("p-"+pid);
+                            if (inp) { inp.value = price; inp.style.background="#fffbe6"; setTimeout(function(){ inp.style.background=""; }, 800); doCalc(); }
+                        };
+                    };
+                })(wr.pid, sp), 0);
+            }
+            list.appendChild(div);
+        })(warRows[w]);
+    }
+}
+
+document.getElementById("goalInput").oninput = doCalc;
+document.getElementById("addBtn").onclick = function() { addRow(); };
+
+// --- PWA インストール ---
+var deferredPrompt = null;
+var isIOS = /iP(hone|ad|od)/.test(navigator.userAgent) && !window.MSStream;
+var isInStandaloneMode = window.navigator.standalone === true || window.matchMedia('(display-mode: standalone)').matches;
+
+if (!isInStandaloneMode) {
+  if (isIOS) {
+    // iOS: Safari で開いている場合のみ案内
+    var isSafari = /^((?!chrome|android).)*safari/i.test(navigator.userAgent);
+    if (isSafari) {
+      setTimeout(function(){
+        document.getElementById("iosGuide").classList.add("show");
+      }, 2000);
+    }
+  } else {
+    // Android / Desktop: beforeinstallprompt を待つ
+    window.addEventListener('beforeinstallprompt', function(e) {
+      e.preventDefault();
+      deferredPrompt = e;
+      document.getElementById("installBanner").classList.add("show");
+    });
+  }
+}
+
+document.getElementById("installBtn").onclick = function() {
+  if (!deferredPrompt) return;
+  deferredPrompt.prompt();
+  deferredPrompt.userChoice.then(function(){ deferredPrompt = null; });
+  document.getElementById("installBanner").classList.remove("show");
+};
+document.getElementById("installDismiss").onclick = function() {
+  document.getElementById("installBanner").classList.remove("show");
+};
+document.getElementById("closeIosGuide").onclick = function() {
+  document.getElementById("iosGuide").classList.remove("show");
+};
+
+// 初期行
+addRow(); addRow(); addRow();
+</script>
+</body>
+</html>
